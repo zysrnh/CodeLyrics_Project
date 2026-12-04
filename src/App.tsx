@@ -20,7 +20,7 @@ export function App() {
     THE_CURE_PRESET.map((l) => l.text).filter(Boolean).join('\n')
   );
   const [fileName, setFileName] = useState('theCure.ts');
-  const [audioSrc, setAudioSrc] = useState('/song.mp4');
+  const [audioSrc, setAudioSrc] = useState('./song.mp4');
   const [audioLabel, setAudioLabel] = useState('song.mp4 (Demo The Cure)');
   const [isPlaying, setIsPlaying] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
