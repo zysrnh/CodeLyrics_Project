@@ -37,7 +37,7 @@ export function App() {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaRef = useRef<HTMLVideoElement | null>(null);
-  const camRef = useRef<CameraState>({ camX: 0, camY: 0 });
+  const camRef = useRef<CameraState>({ camX: 0, camY: 0, camZoom: 1.55, lastTs: 0 });
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const destRef = useRef<MediaStreamAudioDestinationNode | null>(null);
@@ -124,7 +124,7 @@ export function App() {
     if (!media) return;
     media.pause();
     media.currentTime = 0;
-    camRef.current = { camX: 0, camY: 0 };
+    camRef.current = { camX: 0, camY: 0, camZoom: settings.zoom, lastTs: 0 };
     setIsPlaying(false);
   };
 
@@ -135,7 +135,9 @@ export function App() {
     setAudioSrc(url);
     setAudioLabel(file.name);
     const cleanSlug = file.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9]+/g, '');
-    if (cleanSlug) setFileName(`${cleanSlug}.ts`);
+    if (cleanSlug && !/^(ssstik|snaptik|vid|audio|\d+)/i.test(cleanSlug)) {
+      setFileName(`${cleanSlug}.ts`);
+    }
     resetPlayback();
   };
 
@@ -217,7 +219,7 @@ export function App() {
     recorderRef.current = recorder;
     setIsExporting(true);
     media.currentTime = 0;
-    camRef.current = { camX: 0, camY: 0 };
+    camRef.current = { camX: 0, camY: 0, camZoom: settings.zoom, lastTs: 0 };
     recorder.start(200);
     await media.play();
     setIsPlaying(true);
@@ -392,7 +394,7 @@ export function App() {
             />
           </label>
           <label className="slider-row">
-            <span>Bass Shake ({settings.shakeStrength.toFixed(1)})</span>
+            <span>Phrase Zoom ({settings.shakeStrength.toFixed(1)})</span>
             <input
               type="range"
               min="0"

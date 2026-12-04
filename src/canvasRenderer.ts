@@ -82,6 +82,8 @@ export function getVisibleCode(line: LyricLine, now: number): string {
 export interface CameraState {
   camX: number;
   camY: number;
+  camZoom: number;
+  lastTs: number;
 }
 
 export function renderLyricsCanvas(
@@ -95,19 +97,23 @@ export function renderLyricsCanvas(
   settings: CameraSettings,
   fileName: string
 ): void {
+  const perfNow = performance.now();
+  const dt = camera.lastTs > 0 ? Math.min(0.05, (perfNow - camera.lastTs) / 1000) : 1 / 60;
+  camera.lastTs = perfNow;
+
   // 1. Dark background & ambient radial glow
   ctx.save();
   ctx.fillStyle = '#04060b';
   ctx.fillRect(0, 0, width, height);
 
   const g1 = ctx.createRadialGradient(width * 0.35, height * 0.38, 20, width * 0.35, height * 0.38, width * 0.7);
-  g1.addColorStop(0, `rgba(168, 85, 247, ${(0.14 + energy * 0.14).toFixed(2)})`);
+  g1.addColorStop(0, `rgba(168, 85, 247, ${(0.14 + energy * 0.1).toFixed(2)})`);
   g1.addColorStop(1, 'transparent');
   ctx.fillStyle = g1;
   ctx.fillRect(0, 0, width, height);
 
   const g2 = ctx.createRadialGradient(width * 0.68, height * 0.62, 20, width * 0.68, height * 0.62, width * 0.7);
-  g2.addColorStop(0, `rgba(56, 189, 248, ${(0.12 + energy * 0.12).toFixed(2)})`);
+  g2.addColorStop(0, `rgba(56, 189, 248, ${(0.12 + energy * 0.08).toFixed(2)})`);
   g2.addColorStop(1, 'transparent');
   ctx.fillStyle = g2;
   ctx.fillRect(0, 0, width, height);
@@ -126,27 +132,36 @@ export function renderLyricsCanvas(
   const activeLine = activeIdx >= 0 ? lyrics[activeIdx] : null;
   const activeTyped = activeLine ? getVisibleCode(activeLine, now) : '';
   const activeWidth = ctx.measureText(activeTyped).width;
-  const targetCamX = activeWidth * 0.65;
+  const targetCamX = activeWidth * 0.62;
   const targetCamY = Math.max(0, activeIdx) * lineHeight;
 
-  // Whip-pan / smooth follow lerp
-  camera.camX += (targetCamX - camera.camX) * 0.12;
-  camera.camY += (targetCamY - camera.camY) * 0.14;
+  // Smooth exponential tracking (60fps butter-smooth)
+  const panAlpha = 1 - Math.exp(-7.5 * dt);
+  camera.camX += (targetCamX - camera.camX) * panAlpha;
+  camera.camY += (targetCamY - camera.camY) * panAlpha;
 
-  const tSec = performance.now() / 1000;
-  const swayX = Math.sin(tSec * 1.4) * 8;
-  const swayY = Math.cos(tSec * 1.1) * 6;
-  const shakeX = (Math.random() - 0.5) * energy * settings.shakeStrength * 14;
-  const shakeY = (Math.random() - 0.5) * energy * settings.shakeStrength * 14;
+  // Dramatic smooth zoom per phrase/sentence (zero random jitter)
+  let phraseEase = 0;
+  if (activeLine) {
+    const span = Math.max(0.4, activeLine.end - activeLine.t);
+    const p = Math.min(1, Math.max(0, (now - activeLine.t) / span));
+    phraseEase = Math.sin(p * Math.PI); // 0 -> 1 (mid phrase) -> 0 (transition)
+  }
+  const targetZoom = settings.zoom * (0.9 + phraseEase * 0.24 * settings.shakeStrength);
+  const zoomAlpha = 1 - Math.exp(-5.5 * dt);
+  camera.camZoom = (camera.camZoom || settings.zoom) + (targetZoom - (camera.camZoom || settings.zoom)) * zoomAlpha;
 
-  // Apply angled 3D-like camera matrix + macro zoom
+  const tSec = perfNow / 1000;
+  const swayX = Math.sin(tSec * 0.9) * 5;
+  const swayY = Math.cos(tSec * 0.7) * 4;
+
+  // Apply angled camera matrix + phrase zoom
   ctx.save();
-  const zoom = settings.zoom + energy * 0.08;
   const rad = (-settings.tiltDeg * Math.PI) / 180;
-  ctx.translate(width * 0.45 + swayX + shakeX, height * 0.44 + swayY + shakeY);
-  ctx.scale(zoom, zoom);
+  ctx.translate(width * 0.46 + swayX, height * 0.44 + swayY);
+  ctx.scale(camera.camZoom, camera.camZoom);
   ctx.rotate(rad);
-  ctx.transform(1, 0.04, -0.1, 0.96, -camera.camX - 180, -camera.camY);
+  ctx.transform(1, 0.035, -0.09, 0.97, -camera.camX - 160, -camera.camY);
 
   // Subtle IDE header bar
   ctx.fillStyle = 'rgba(255,255,255,0.28)';
@@ -159,7 +174,7 @@ export function renderLyricsCanvas(
   ctx.lineTo(900, -30);
   ctx.stroke();
 
-  // Render code lines
+  // Render code lines (NO ctx.filter blur so 60fps stays locked!)
   ctx.font = `500 ${fontSize}px "JetBrains Mono", Consolas, monospace`;
   for (let i = 0; i < lyrics.length; i++) {
     const line = lyrics[i];
@@ -169,42 +184,39 @@ export function renderLyricsCanvas(
     const typed = getVisibleCode(line, now);
 
     ctx.save();
-    if (!isActive) {
-      ctx.globalAlpha = isPast ? 0.36 : 0.16;
-      ctx.filter = isPast ? 'blur(1px)' : 'blur(2.2px)';
-    } else {
-      ctx.globalAlpha = 1;
-      ctx.filter = 'none';
-    }
+    ctx.globalAlpha = isActive ? 1 : isPast ? 0.36 : 0.14;
 
     // Line number
     ctx.fillStyle = 'rgba(255,255,255,0.24)';
     ctx.shadowBlur = 0;
     ctx.fillText(String(i + 1).padStart(2, '0'), -56, y);
 
-    // Highlighted tokens
+    // Highlighted tokens (fast rendering: light glow on active line only)
     let x = 0;
     const tokens = tokenizeTs(typed);
+    if (isActive) {
+      ctx.shadowBlur = Math.min(14, settings.glowStrength * 0.65);
+    } else {
+      ctx.shadowBlur = 0;
+    }
     for (const tok of tokens) {
       ctx.fillStyle = tok.color;
-      ctx.shadowColor = tok.glow;
-      ctx.shadowBlur = isActive ? settings.glowStrength * (1 + energy * 0.6) : 6;
+      if (isActive) ctx.shadowColor = tok.glow;
       ctx.fillText(tok.text, x, y);
       x += ctx.measureText(tok.text).width;
     }
 
-    // Glowing white cursor + glass reflection + autocomplete popup
+    // Glowing white cursor + subtle reflection
     if (isActive) {
       ctx.fillStyle = '#ffffff';
       ctx.shadowColor = '#a855f7';
-      ctx.shadowBlur = 18 + energy * 24;
+      ctx.shadowBlur = 18 + energy * 18;
       ctx.fillRect(x + 2, y - fontSize + 5, 4, fontSize + 4);
 
-      // Faint glass reflection underneath active line
       ctx.save();
-      ctx.globalAlpha = 0.08;
+      ctx.globalAlpha = 0.07;
       ctx.translate(0, y + 18);
-      ctx.scale(1, -0.55);
+      ctx.scale(1, -0.5);
       ctx.fillStyle = '#94a3b8';
       ctx.shadowBlur = 0;
       ctx.fillText(typed, 0, 0);
