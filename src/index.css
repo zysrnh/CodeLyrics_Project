@@ -212,3 +212,192 @@ body {
   height: 100%;
   display: block;
 }
+
+/* GPU CSS 3D Preview Stage (Butter-Smooth) */
+.gpu-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #05070c;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gpu-ambient {
+  position: absolute;
+  inset: -25%;
+  background:
+    radial-gradient(circle at 35% 40%, rgba(168, 85, 247, 0.16), transparent 50%),
+    radial-gradient(circle at 65% 60%, rgba(56, 189, 248, 0.14), transparent 50%);
+  pointer-events: none;
+}
+
+.gpu-camera-rig {
+  position: relative;
+  width: 660px;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.gpu-editor {
+  background: rgba(7, 10, 18, 0.94);
+  border-radius: 12px;
+  padding: 14px 18px 28px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.9);
+  -webkit-box-reflect: below 4px linear-gradient(transparent 72%, rgba(255, 255, 255, 0.07));
+  font-family: 'JetBrains Mono', Consolas, monospace;
+}
+
+.gpu-tabs {
+  display: flex;
+  gap: 8px;
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+
+.gpu-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #f8fafc;
+}
+
+.gpu-tab.muted {
+  background: transparent;
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.gpu-ts {
+  font-size: 9px;
+  font-weight: 700;
+  color: #38bdf8;
+}
+
+.gpu-crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.36);
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.gpu-crumb .fn {
+  color: rgba(251, 191, 36, 0.78);
+}
+
+.gpu-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-height: 290px;
+}
+
+.gpu-line {
+  display: flex;
+  align-items: baseline;
+  font-size: 17px;
+  line-height: 1.5;
+  opacity: 0.22;
+  filter: blur(1.4px);
+  transition: opacity 0.28s ease, filter 0.28s ease;
+}
+
+.gpu-line.past {
+  opacity: 0.44;
+  filter: blur(0.6px);
+}
+
+.gpu-line.active {
+  opacity: 1;
+  filter: none;
+}
+
+.gpu-lnum {
+  width: 30px;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.24);
+  text-align: right;
+  padding-right: 12px;
+}
+
+.gpu-ltext {
+  display: inline-block;
+  white-space: pre;
+  position: relative;
+}
+
+.tok-kw {
+  color: #d8b4fe;
+  text-shadow: 0 0 8px rgba(192, 132, 252, 0.8), 0 0 20px rgba(168, 85, 247, 0.5);
+}
+
+.tok-fn {
+  color: #7dd3fc;
+  text-shadow: 0 0 8px rgba(56, 189, 248, 0.8), 0 0 20px rgba(56, 189, 248, 0.5);
+}
+
+.tok-str {
+  color: #fde68a;
+  text-shadow: 0 0 8px rgba(251, 191, 36, 0.8), 0 0 20px rgba(251, 191, 36, 0.5);
+}
+
+.tok-cmt {
+  color: #f9a8d4;
+  text-shadow: 0 0 8px rgba(244, 114, 182, 0.8), 0 0 20px rgba(244, 114, 182, 0.5);
+}
+
+.tok-var {
+  color: #fca5a5;
+  text-shadow: 0 0 8px rgba(248, 113, 113, 0.75), 0 0 16px rgba(248, 113, 113, 0.45);
+}
+
+.tok-punc {
+  color: #f8fafc;
+  text-shadow: 0 0 8px rgba(226, 232, 240, 0.5);
+}
+
+.gpu-cursor {
+  display: inline-block;
+  width: 2.5px;
+  height: 1.15em;
+  background: #ffffff;
+  vertical-align: text-bottom;
+  margin-left: 1px;
+  border-radius: 2px;
+  box-shadow: 0 0 8px #ffffff, 0 0 18px rgba(168, 85, 247, 0.9), 0 0 28px rgba(56, 189, 248, 0.75);
+}
+
+.gpu-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 45%,
+    rgba(2, 3, 6, 0.52) 80%,
+    rgba(2, 3, 6, 0.92) 100%
+  );
+  pointer-events: none;
+}
+
+.gpu-caption {
+  position: absolute;
+  bottom: 24px;
+  left: 16px;
+  right: 16px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(248, 250, 252, 0.9);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.95);
+  pointer-events: none;
+}

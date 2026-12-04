@@ -10,9 +10,41 @@ import {
   Timer,
   Video,
 } from 'lucide-react';
-import { CameraState, renderLyricsCanvas } from './canvasRenderer';
+import { CameraState, getVisibleCode, renderLyricsCanvas } from './canvasRenderer';
 import { buildLyricsFromText, THE_CURE_PRESET } from './presets';
 import { CameraSettings, LyricLine } from './types';
+
+function escapeHtml(str: string): string {
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function highlightTsHtml(snippet: string): string {
+  if (snippet.trimStart().startsWith('//')) {
+    return `<span class="tok-cmt">${escapeHtml(snippet)}</span>`;
+  }
+  const re =
+    /(\/\/.*$|"[^"]*"|'[^']*'|\b(?:async|function|const|let|await|if|return|throw|new|true|false)\b|[A-Za-z_]\w*(?=\s*\()|\b(?:you|head|heart|toxins|my|bloodstream|sure|Error|Pain)\b)/gm;
+  let out = '';
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(snippet)) !== null) {
+    if (m.index > last) {
+      out += `<span class="tok-punc">${escapeHtml(snippet.slice(last, m.index))}</span>`;
+    }
+    const tok = m[0];
+    let cls = 'tok-fn';
+    if (tok.startsWith('//')) cls = 'tok-cmt';
+    else if (tok.startsWith('"') || tok.startsWith("'")) cls = 'tok-str';
+    else if (/^(async|function|const|let|await|if|return|throw|new|true|false)$/.test(tok)) cls = 'tok-kw';
+    else if (/^(you|head|heart|toxins|my|bloodstream|sure|Error|Pain)$/.test(tok)) cls = 'tok-var';
+    out += `<span class="${cls}">${escapeHtml(tok)}</span>`;
+    last = re.lastIndex;
+  }
+  if (last < snippet.length) {
+    out += `<span class="tok-punc">${escapeHtml(snippet.slice(last))}</span>`;
+  }
+  return out;
+}
 
 export function App() {
   const [lyrics, setLyrics] = useState<LyricLine[]>(THE_CURE_PRESET);
@@ -35,9 +67,16 @@ export function App() {
     aspect: '9:16',
   });
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const rigRef = useRef<HTMLDivElement | null>(null);
+  const linesRef = useRef<HTMLDivElement | null>(null);
+  const captionRef = useRef<HTMLDivElement | null>(null);
+
+  const exportCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaRef = useRef<HTMLVideoElement | null>(null);
   const camRef = useRef<CameraState>({ camX: 0, camY: 0, camZoom: 1.55, lastTs: 0 });
+  const domCamRef = useRef({ x: 0, y: 0, zoom: 1.55, lastTs: 0 });
+
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const destRef = useRef<MediaStreamAudioDestinationNode | null>(null);
@@ -50,7 +89,9 @@ export function App() {
   const ensureAudioGraph = () => {
     const media = mediaRef.current;
     if (!media || audioCtxRef.current) return;
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new AudioCtx();
     const src = ctx.createMediaElementSource(media);
     const analyser = ctx.createAnalyser();
@@ -67,13 +108,89 @@ export function App() {
     freqDataRef.current = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
   };
 
+  // Butter-smooth GPU CSS 3D Preview loop (+ background export canvas only while exporting)
   useEffect(() => {
     let rafId = 0;
     const loop = () => {
-      const canvas = canvasRef.current;
       const media = mediaRef.current;
-      if (canvas && media) {
-        const ctx = canvas.getContext('2d');
+      const stageEl = stageRef.current;
+      const rigEl = rigRef.current;
+      const linesEl = linesRef.current;
+      const capEl = captionRef.current;
+
+      const now = Math.max(0, (media?.currentTime || 0) - timingOffset);
+      const perfNow = performance.now();
+      const dc = domCamRef.current;
+      const dt = dc.lastTs > 0 ? Math.min(0.05, (perfNow - dc.lastTs) / 1000) : 1 / 60;
+      dc.lastTs = perfNow;
+
+      let activeIdx = -1;
+      for (let i = 0; i < lyrics.length; i++) {
+        if (now >= lyrics[i].t) activeIdx = i;
+      }
+
+      if (linesEl) {
+        let html = '';
+        for (let i = 0; i < lyrics.length; i++) {
+          const line = lyrics[i];
+          const num = String(i + 1).padStart(2, '0');
+          const typed = getVisibleCode(line, now);
+          const isActive = i === activeIdx;
+          const isPast = i < activeIdx;
+          const cls = isActive ? 'active' : isPast ? 'past' : '';
+          const cursorHtml = isActive ? '<span id="gpuActiveCursor" class="gpu-cursor"></span>' : '';
+          html += `<div class="gpu-line ${cls}"><span class="gpu-lnum">${num}</span><span class="gpu-ltext">${highlightTsHtml(typed)}${cursorHtml}</span></div>`;
+        }
+        linesEl.innerHTML = html;
+      }
+
+      const activeLine = activeIdx >= 0 ? lyrics[activeIdx] : null;
+      if (capEl) {
+        capEl.textContent = activeLine?.text ?? '';
+      }
+
+      if (stageEl && rigEl) {
+        let targetX = dc.x;
+        let targetY = dc.y;
+        const curEl = document.getElementById('gpuActiveCursor');
+        if (curEl) {
+          const sRect = stageEl.getBoundingClientRect();
+          const cRect = curEl.getBoundingClientRect();
+          const dx = sRect.left + sRect.width * 0.48 - (cRect.left + cRect.width / 2);
+          const dy = sRect.top + sRect.height * 0.44 - (cRect.top + cRect.height / 2);
+          targetX = Math.max(-260, Math.min(260, dc.x + dx * 0.24));
+          targetY = Math.max(-200, Math.min(200, dc.y + dy * 0.24));
+        } else {
+          targetX = 0;
+          targetY = 0;
+        }
+        const panAlpha = 1 - Math.exp(-8 * dt);
+        dc.x += (targetX - dc.x) * panAlpha;
+        dc.y += (targetY - dc.y) * panAlpha;
+
+        let phraseEase = 0;
+        if (activeLine) {
+          const span = Math.max(0.4, activeLine.end - activeLine.t);
+          const p = Math.min(1, Math.max(0, (now - activeLine.t) / span));
+          phraseEase = Math.sin(p * Math.PI);
+        }
+        const targetZoom = settings.zoom * (0.95 + phraseEase * 0.22 * settings.shakeStrength);
+        const zAlpha = 1 - Math.exp(-6 * dt);
+        dc.zoom += (targetZoom - dc.zoom) * zAlpha;
+
+        const tSec = perfNow / 1000;
+        const swayX = Math.sin(tSec * 1.1) * 3.5;
+        const swayY = Math.cos(tSec * 0.85) * 2.5;
+        const tiltY = -settings.tiltDeg * 2.4;
+        const tiltX = settings.tiltDeg * 1.6;
+        const tiltZ = -settings.tiltDeg * 0.7;
+
+        rigEl.style.transform = `perspective(780px) translate3d(${(dc.x + swayX).toFixed(1)}px, ${(dc.y + swayY).toFixed(1)}px, 0) rotateX(${tiltX.toFixed(1)}deg) rotateY(${tiltY.toFixed(1)}deg) rotateZ(${tiltZ.toFixed(1)}deg) scale(${dc.zoom.toFixed(3)})`;
+      }
+
+      // Render offscreen Canvas ONLY while exporting video
+      if (isExporting && exportCanvasRef.current && media) {
+        const ctx = exportCanvasRef.current.getContext('2d');
         if (ctx) {
           let energy = 0.25;
           if (analyserRef.current && freqDataRef.current && isPlaying) {
@@ -82,11 +199,10 @@ export function App() {
             for (let i = 0; i < 8; i++) sum += freqDataRef.current[i];
             energy = sum / (8 * 255);
           }
-          const now = Math.max(0, (media.currentTime || 0) - timingOffset);
           renderLyricsCanvas(
             ctx,
-            canvas.width,
-            canvas.height,
+            exportCanvasRef.current.width,
+            exportCanvasRef.current.height,
             lyrics,
             now,
             energy,
@@ -96,11 +212,12 @@ export function App() {
           );
         }
       }
+
       rafId = requestAnimationFrame(loop);
     };
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
-  }, [lyrics, isPlaying, timingOffset, settings, fileName]);
+  }, [lyrics, isPlaying, isExporting, timingOffset, settings, fileName]);
 
   const togglePlay = async () => {
     const media = mediaRef.current;
@@ -125,6 +242,7 @@ export function App() {
     media.pause();
     media.currentTime = 0;
     camRef.current = { camX: 0, camY: 0, camZoom: settings.zoom, lastTs: 0 };
+    domCamRef.current = { x: 0, y: 0, zoom: settings.zoom, lastTs: 0 };
     setIsPlaying(false);
   };
 
@@ -181,7 +299,7 @@ export function App() {
   };
 
   const handleExportVideo = async () => {
-    const canvas = canvasRef.current;
+    const canvas = exportCanvasRef.current;
     const media = mediaRef.current;
     if (!canvas || !media || isExporting) return;
 
@@ -281,13 +399,12 @@ export function App() {
 
   return (
     <div className="studio-shell">
-      {/* Left Studio Controls */}
       <aside className="studio-sidebar">
         <div className="brand">
           <Sparkles size={18} className="brand-icon" />
           <div>
             <h1>CodeLyrics Studio</h1>
-            <p>1080×1920 Canvas + Audio Sync + Export</p>
+            <p>GPU 3D Preview + Audio Sync + Export</p>
           </div>
         </div>
 
@@ -407,7 +524,6 @@ export function App() {
         </section>
       </aside>
 
-      {/* Right Live Canvas Preview + Video Export */}
       <main className="studio-stage">
         <div className="stage-toolbar">
           <button type="button" onClick={() => void togglePlay()} className="btn-accent">
@@ -438,11 +554,48 @@ export function App() {
           </button>
         </div>
 
-        <div className={`canvas-frame ${settings.aspect === '9:16' ? 'portrait' : 'landscape'}`}>
-          <canvas ref={canvasRef} width={canvasW} height={canvasH} />
+        {/* GPU CSS 3D Live Preview */}
+        <div
+          ref={stageRef}
+          className={`canvas-frame ${settings.aspect === '9:16' ? 'portrait' : 'landscape'}`}
+        >
+          <div className="gpu-stage">
+            <div className="gpu-ambient" />
+            <div ref={rigRef} className="gpu-camera-rig">
+              <div className="gpu-editor">
+                <div className="gpu-tabs">
+                  <div className="gpu-tab">
+                    <span className="gpu-ts">TS</span>
+                    <span>{fileName}</span>
+                  </div>
+                  <div className="gpu-tab muted">
+                    <span className="gpu-ts">TS</span>
+                    <span>inAnotherLife.ts</span>
+                  </div>
+                </div>
+                <div className="gpu-crumb">
+                  <span>src</span>
+                  <span>&rsaquo;</span>
+                  <span>{fileName}</span>
+                  <span>&rsaquo;</span>
+                  <span className="fn">fn {fileName.replace(/\.ts$/, '')}</span>
+                </div>
+                <div ref={linesRef} className="gpu-lines" />
+              </div>
+            </div>
+            <div className="gpu-vignette" />
+            <div ref={captionRef} className="gpu-caption" />
+          </div>
         </div>
       </main>
 
+      {/* Hidden Canvas used ONLY during Export Video */}
+      <canvas
+        ref={exportCanvasRef}
+        width={canvasW}
+        height={canvasH}
+        style={{ display: 'none' }}
+      />
       <video ref={mediaRef} src={audioSrc} playsInline preload="auto" style={{ display: 'none' }} />
     </div>
   );
